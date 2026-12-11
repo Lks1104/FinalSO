@@ -51,9 +51,31 @@ def _tensor(img, lado):
 
 
 @torch.no_grad()
-def detectar(img, modelo, info, umbral=None, mosaicos=1):
+def _inferir_lote(recortes, cajas_mosaico, modelo, info, umbral, dispositivo):
+    x = torch.stack([_tensor(recorte, info["lado"]) for recorte in recortes]).to(dispositivo)
+    out = modelo(x)
+    prob = out["pred_logits"].softmax(-1)[..., :-1].cpu()  # sin la clase «sin objeto»
+    conf, clase = prob.max(-1)
+    cajas = out["pred_boxes"].cpu()
+    resultados = []
+    for b, (x0, y0, x1, y1) in enumerate(cajas_mosaico):
+        tw, th = x1 - x0, y1 - y0
+        k = conf[b] > umbral
+        dets = []
+        for (cx, cy, w, h), c, cl in zip(cajas[b][k].tolist(), conf[b][k].tolist(), clase[b][k].tolist()):
+            bx, by = x0 + (cx - w / 2) * tw, y0 + (cy - h / 2) * th
+            dets.append({"caja": (int(bx), int(by), int(w * tw), int(h * th)), "clase": info["clases"][cl],
+                         "confianza": float(c), "area_px": int(w * tw * h * th)})
+        resultados.append(dets)
+    return resultados
+
+
+def detectar(img, modelo, info, umbral=None, mosaicos=1, *, modo="lotes"):
     """img: PIL.Image. Devuelve (detecciones, milisegundos, detecciones_por_mosaico).
-    Cada detección: caja (x, y, w, h) en píxeles de la foto, clase, confianza y area_px."""
+    Cada detección: caja (x, y, w, h) en píxeles de la foto, clase, confianza y area_px.
+    Modos: "lotes" (hasta 4 por llamada) y "secuencial" (un mosaico por llamada)."""
+    if modo not in ("lotes", "secuencial"):
+        raise ValueError(f"Modo de inferencia desconocido: {modo}")
     t0 = time.perf_counter()
     umbral = info["umbral"] if umbral is None else umbral
     img = img.convert("RGB")
@@ -63,22 +85,15 @@ def detectar(img, modelo, info, umbral=None, mosaicos=1):
     cajas_mosaico = [(xs[i], ys[j], xs[i + 1], ys[j + 1]) for j in range(mosaicos) for i in range(mosaicos)]
     disp = next(modelo.parameters()).device
 
-    dets, por_mosaico = [], []
-    for ini in range(0, len(cajas_mosaico), 4):                 # lotes de 4 mosaicos
-        lote = cajas_mosaico[ini:ini + 4]
-        x = torch.stack([_tensor(img.crop(c), info["lado"]) for c in lote]).to(disp)
-        out = modelo(x)
-        prob = out["pred_logits"].softmax(-1)[..., :-1].cpu()   # sin la clase «sin objeto»
-        conf, clase = prob.max(-1)
-        cajas = out["pred_boxes"].cpu()
-        for b, (x0, y0, x1, y1) in enumerate(lote):
-            tw, th = x1 - x0, y1 - y0
-            k = conf[b] > umbral
-            por_mosaico.append(int(k.sum()))
-            for (cx, cy, w, h), c, cl in zip(cajas[b][k].tolist(), conf[b][k].tolist(), clase[b][k].tolist()):
-                bx, by = x0 + (cx - w / 2) * tw, y0 + (cy - h / 2) * th
-                dets.append({"caja": (int(bx), int(by), int(w * tw), int(h * th)), "clase": info["clases"][cl],
-                             "confianza": float(c), "area_px": int(w * tw * h * th)})
+    resultados = []
+    tam_lote = 4 if modo == "lotes" else 1
+    for ini in range(0, len(cajas_mosaico), tam_lote):
+        lote = cajas_mosaico[ini:ini + tam_lote]
+        recortes = [img.crop(caja) for caja in lote]
+        resultados.extend(_inferir_lote(recortes, lote, modelo, info, umbral, disp))
+
+    por_mosaico = [len(resultado) for resultado in resultados]
+    dets = [det for resultado in resultados for det in resultado]
     dets.sort(key=lambda d: (d["caja"][1], d["caja"][0]))
     return dets, (time.perf_counter() - t0) * 1000.0, por_mosaico
 
