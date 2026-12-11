@@ -118,6 +118,25 @@ def detectar(img, modelo, info, umbral=None, mosaicos=1, *, modo="lotes", trabaj
     return dets, (time.perf_counter() - t0) * 1000.0, por_mosaico
 
 
+def detectar_fotos(imagenes, modelo, info, umbral=None, mosaicos=1, *, trabajadores=1):
+    """Procesa fotos en CPU con mosaicos secuenciales y devuelve un resultado por entrada."""
+    if trabajadores < 1:
+        raise ValueError("Debe haber al menos un hilo trabajador.")
+    if next(modelo.parameters()).device.type != "cpu" or modelo.training:
+        raise ValueError("La inferencia por foto requiere un modelo en CPU y en modo evaluación.")
+    if not imagenes:
+        return []
+
+    def inferir_foto(img):
+        return detectar(img, modelo, info, umbral, mosaicos, modo="secuencial")
+
+    if trabajadores == 1:
+        return [inferir_foto(img) for img in imagenes]
+    with ThreadPoolExecutor(max_workers=min(trabajadores, len(imagenes)),
+                            initializer=torch.init_num_threads) as pool:
+        return list(pool.map(inferir_foto, imagenes))
+
+
 def dibujar(img, dets, lado_max=1600, mosaicos=1):
     """Copia de la foto (reducida a lado_max como mucho) con un rectángulo por planta."""
     img = img.convert("RGB")

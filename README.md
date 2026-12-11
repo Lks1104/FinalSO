@@ -63,6 +63,32 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python codigo/benchmark_mosaicos.py \
 
 Consulta las opciones con `python codigo/benchmark_mosaicos.py --help`. [Script del benchmark](codigo/benchmark_mosaicos.py)
 
+### Comparar el paralelismo por foto completa
+
+Esta prueba mide el **tiempo total de un lote de fotos**. Cada tarea procesa una foto
+completa con sus mosaicos en secuencia. Todos los trabajadores comparten el mismo modelo
+en CPU y PyTorch usa un hilo interno por operación y uno entre operaciones.
+
+Con las mismas dos fotos del experimento anterior, ejecuta:
+
+```bash
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python codigo/benchmark_fotos.py \
+  bangladesh.jpg santa_lucia.jpg --mosaicos 4 --umbral 0.90 \
+  --trabajadores 2 4 8 --copias 1 4 --calentamiento 1 --repeticiones 2 \
+  --csv benchmark_por_foto_repeticion.csv
+```
+
+Con `--copias 1 4` se miden dos cargas. La primera tiene dos tareas, así que los
+pools de 4 y 8 pueden usar como máximo dos trabajadores. La segunda tiene ocho
+tareas, cuatro copias de cada foto, con una inferencia nueva por tarea. Se calienta
+cada configuración con el lote de dos fotos antes de medir.
+
+La medición incluye el ciclo de vida del pool y la inferencia del lote. La decodificación
+de las fotos, las copias en memoria y la verificación quedan fuera. El CSV guarda el
+tiempo por lote, las fotos procesadas por minuto y la comprobación por tarea frente
+al secuencial con las mismas tolerancias del benchmark por mosaicos.
+[Script del benchmark por foto](codigo/benchmark_fotos.py)
+
 ### Generar las gráficas
 
 Instala Matplotlib en el entorno virtual y ejecuta el script desde la raíz:
