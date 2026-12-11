@@ -63,6 +63,27 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python codigo/benchmark_mosaicos.py \
 
 Consulta las opciones con `python codigo/benchmark_mosaicos.py --help`. [Script del benchmark](codigo/benchmark_mosaicos.py)
 
+### Generar las gráficas
+
+Instala Matplotlib en el entorno virtual y ejecuta el script desde la raíz:
+
+```bash
+python -m pip install matplotlib
+python codigo/graficar_benchmark.py
+```
+
+El script lee el CSV del informe y guarda `latencia_por_modo.png` y
+`aceleracion_por_hilos.png` en `resultados/`. La primera gráfica muestra la mediana
+y el rango mínimo–máximo. La segunda compara la aceleración observada con el escalado
+ideal. Para graficar otro CSV y elegir el directorio de salida, usa:
+
+```bash
+python codigo/graficar_benchmark.py benchmark_prueba.csv --salida graficas_prueba
+```
+
+Si el CSV contiene varias cuadrículas, el script genera un par de PNG por cuadrícula
+con un sufijo como `_3x3`. [Generador de gráficas](codigo/graficar_benchmark.py)
+
 ## Demostración en Streamlit
 
 ```bash
