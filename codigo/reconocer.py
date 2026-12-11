@@ -7,6 +7,7 @@ Cómo se corre: no se corre; se importa. El modelo se carga una sola vez (cargar
 Qué escribe: nada.
 """
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -22,14 +23,16 @@ STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 COLOR_CAJA = (230, 40, 40)
 
 
-def cargar_modelo(ruta=RUTA_MODELO):
+def cargar_modelo(ruta=RUTA_MODELO, *, dispositivo=None):
     """Devuelve (modelo, info). Acepta el archivo exportado (detr_plantas_front.pt) o el
     checkpoint crudo detr_plantas_mejor.pt del cuaderno (en ese caso el umbral es 0.9)."""
     ck = torch.load(ruta, map_location="cpu", weights_only=True)
     cfg = ck["cfg"]
     modelo = DETR(**cfg)
     modelo.load_state_dict({k: (v.float() if v.is_floating_point() else v) for k, v in ck["model"].items()})
-    dispositivo = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if dispositivo is None:
+        dispositivo = "cuda" if torch.cuda.is_available() else "cpu"
+    dispositivo = torch.device(dispositivo)
     modelo.to(dispositivo).eval()
     info = {"clases": ck.get("clases", ["planta"]), "umbral": float(ck.get("umbral", 0.9)),
             "lado": int(cfg["img_size"]), "consultas": int(cfg["num_queries"]),
@@ -70,12 +73,21 @@ def _inferir_lote(recortes, cajas_mosaico, modelo, info, umbral, dispositivo):
     return resultados
 
 
-def detectar(img, modelo, info, umbral=None, mosaicos=1, *, modo="lotes"):
+def detectar(img, modelo, info, umbral=None, mosaicos=1, *, modo="lotes", trabajadores=4):
     """img: PIL.Image. Devuelve (detecciones, milisegundos, detecciones_por_mosaico).
     Cada detección: caja (x, y, w, h) en píxeles de la foto, clase, confianza y area_px.
-    Modos: "lotes" (hasta 4 por llamada) y "secuencial" (un mosaico por llamada)."""
-    if modo not in ("lotes", "secuencial"):
+    Modos: "lotes" (hasta 4 por llamada), "secuencial" y "hilos" (solo CPU)."""
+    if modo not in ("lotes", "secuencial", "hilos"):
         raise ValueError(f"Modo de inferencia desconocido: {modo}")
+    if not 1 <= mosaicos <= min(img.size):
+        raise ValueError("La cuadrícula debe tener al menos un píxel por mosaico.")
+    disp = next(modelo.parameters()).device
+    if modo == "hilos":
+        if disp.type != "cpu" or modelo.training:
+            raise ValueError("El modo hilos requiere un modelo en CPU y en modo evaluación.")
+        if trabajadores < 1:
+            raise ValueError("Debe haber al menos un hilo trabajador.")
+
     t0 = time.perf_counter()
     umbral = info["umbral"] if umbral is None else umbral
     img = img.convert("RGB")
@@ -83,14 +95,22 @@ def detectar(img, modelo, info, umbral=None, mosaicos=1, *, modo="lotes"):
     xs = np.linspace(0, W, mosaicos + 1).round().astype(int)
     ys = np.linspace(0, H, mosaicos + 1).round().astype(int)
     cajas_mosaico = [(xs[i], ys[j], xs[i + 1], ys[j + 1]) for j in range(mosaicos) for i in range(mosaicos)]
-    disp = next(modelo.parameters()).device
+    if modo == "hilos":
+        def inferir_mosaico(recorte, caja):
+            return _inferir_lote([recorte], [caja], modelo, info, umbral, disp)[0]
 
-    resultados = []
-    tam_lote = 4 if modo == "lotes" else 1
-    for ini in range(0, len(cajas_mosaico), tam_lote):
-        lote = cajas_mosaico[ini:ini + tam_lote]
-        recortes = [img.crop(caja) for caja in lote]
-        resultados.extend(_inferir_lote(recortes, lote, modelo, info, umbral, disp))
+        # El hilo principal hace los recortes. map entrega las salidas en orden de cuadrícula.
+        with ThreadPoolExecutor(max_workers=min(trabajadores, len(cajas_mosaico)),
+                                initializer=torch.init_num_threads) as pool:
+            recortes = (img.crop(caja) for caja in cajas_mosaico)
+            resultados = list(pool.map(inferir_mosaico, recortes, cajas_mosaico))
+    else:
+        resultados = []
+        tam_lote = 4 if modo == "lotes" else 1
+        for ini in range(0, len(cajas_mosaico), tam_lote):
+            lote = cajas_mosaico[ini:ini + tam_lote]
+            recortes = [img.crop(caja) for caja in lote]
+            resultados.extend(_inferir_lote(recortes, lote, modelo, info, umbral, disp))
 
     por_mosaico = [len(resultado) for resultado in resultados]
     dets = [det for resultado in resultados for det in resultado]

@@ -2,7 +2,7 @@
 
 Qué hace: abre una foto (JPG o PNG), la pasa por DETR, dibuja un rectángulo por planta con su
 confianza, cuenta las plantas y muestra el tiempo de procesamiento.
-Cómo se corre (desde la carpeta del proyecto):  streamlit run Codigo/app.py
+Cómo se corre (desde la carpeta del proyecto):  streamlit run codigo/app.py
 Qué escribe: nada.
 """
 import io
@@ -13,20 +13,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np
 import streamlit as st
+import torch
 from PIL import Image, ImageOps
 
 from reconocer import cargar_modelo, detectar, dibujar, sugerir_mosaicos
 
 
 @st.cache_resource
-def modelo_en_memoria():
-    return cargar_modelo()
+def modelo_en_memoria(dispositivo):
+    return cargar_modelo(dispositivo=dispositivo)
 
 
 def main():
     st.set_page_config(page_title="Contador de plantas (UNIBAN)", layout="wide")
     st.title("Contador de plantas de plátano y banano")
-    modelo, info = modelo_en_memoria()
+    with st.sidebar:
+        st.header("Ajustes")
+        modos = {
+            "Lotes de hasta 4 (automático)": ("lotes", None),
+            "Lotes de hasta 4 (CPU)": ("lotes", "cpu"),
+            "Secuencial (CPU)": ("secuencial", "cpu"),
+            "Pool de hilos (CPU)": ("hilos", "cpu"),
+        }
+        modo, dispositivo = modos[st.selectbox("Modo de inferencia", list(modos))]
+        trabajadores = st.slider("Hilos trabajadores", 1, 8, 4) if modo == "hilos" else 4
+    if dispositivo is None:
+        dispositivo = "cuda" if torch.cuda.is_available() else "cpu"
+    modelo, info = modelo_en_memoria(dispositivo)
     m = info["metricas"]
     st.caption("Modelo: DETR (ResNet-50), una sola clase («planta»; no distingue plátano de banano)."
                + (f" En prueba: AP@0.5 = {m['AP50']:.2f}, error medio de conteo = {m['MAE_conteo']:.1f} plantas por imagen."
@@ -44,18 +57,22 @@ def main():
         return
 
     with st.sidebar:
-        st.header("Ajustes")
         umbral = st.slider("Umbral de confianza", 0.10, 0.99, info["umbral"], 0.01,
                            help="Solo se cuentan las plantas con confianza mayor a este valor. "
                                 "El valor inicial es el que dio el mejor conteo en validación.")
-        mosaicos = st.slider("Mosaicos por lado (N × N)", 1, 6, sugerir_mosaicos(*img.size),
-                             key=f"mos_{archivo.name}_{img.size}",
-                             help="El modelo mira 640×640 px por vez y detecta máximo 100 plantas por mosaico. "
-                                  "Las fotos grandes deben partirse para que las plantas no queden diminutas.")
+        max_mosaicos = min(6, *img.size)
+        mosaicos = 1
+        if max_mosaicos > 1:
+            mosaicos = st.slider("Mosaicos por lado (N × N)", 1, max_mosaicos,
+                                 min(max_mosaicos, sugerir_mosaicos(*img.size)),
+                                 key=f"mos_{archivo.name}_{img.size}",
+                                 help="El modelo mira 640×640 px por vez y detecta máximo 100 plantas por mosaico. "
+                                      "Las fotos grandes deben partirse para que las plantas no queden diminutas.")
         st.caption(f"Foto de {img.width}×{img.height} px → {mosaicos * mosaicos} mosaico(s) de "
                    f"≈{img.width // mosaicos}×{img.height // mosaicos} px.")
 
-    dets, ms, por_mosaico = detectar(img, modelo, info, umbral, mosaicos)
+    dets, ms, por_mosaico = detectar(img, modelo, info, umbral, mosaicos,
+                                    modo=modo, trabajadores=trabajadores)
     anotada = dibujar(img, dets)
 
     col_img, col_res = st.columns([3, 2])
