@@ -28,6 +28,14 @@ La aceleración $S_p$ se calculó dividiendo la latencia mediana secuencial entr
 | Pool de 4 hilos | 4,84 s | 2,85× | 4,71 s | 2,84× |
 | Pool de 8 hilos | **3,88 s** | **3,55×** | **3,91 s** | **3,43×** |
 
+![Latencia mediana y rango de los cinco modos para Bangladés y Santa Lucía](resultados/latencia_por_modo.png)
+
+*Figura 1. Cada punto representa la mediana de cinco repeticiones y cada segmento abarca del mínimo al máximo observado. Los tres tamaños de pool redujeron la latencia frente al modo secuencial y al modo por lotes en ambas fotos.*
+
+![Aceleración medida con 2, 4 y 8 hilos y referencia de escalado ideal](resultados/aceleracion_por_hilos.png)
+
+*Figura 2. La línea discontinua indica el escalado ideal, donde duplicar los hilos duplicaría la aceleración. Las curvas medidas se aplanan entre 4 y 8 hilos, lo que muestra una ganancia menor en ese tramo.*
+
 Ocho hilos lograron la menor latencia en ambas fotos, con una aceleración de **3,72× a 4,24×** frente a los lotes originales. Pasar de 2 a 4 hilos produjo una reducción de latencia de aproximadamente **38 %**. Al pasar de 4 a 8, la reducción fue de **17 % a 20 %**. La eficiencia paralela, calculada como $S_p/p$, fue de **87–89 %** con dos hilos y de **43–44 %** con ocho. Este comportamiento es coherente con la ley de Amdahl. El recorte y la consolidación conservan trabajo secuencial, y el pool añade costos de coordinación. [Amdahl, 1967](https://www.cs.cmu.edu/~18742/papers/Amdahl1967.pdf)
 
 Las **50 mediciones** coincidieron con su referencia secuencial en conteo por mosaico y clase. Las cajas y las confianzas coincidieron dentro de las tolerancias de **1 píxel por componente** y **0,0001**, respectivamente. [Resultados completos](resultados/benchmark_fotos_aereas.csv)
