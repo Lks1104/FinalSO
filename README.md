@@ -118,6 +118,13 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python -m streamlit run codigo/app.py
 
 Abre la URL que indique Streamlit y carga una foto. Usa la misma cuadrícula y umbral al cambiar entre **Lotes de hasta 4 (CPU)**, **Secuencial (CPU)** y **Pool de hilos (CPU)**. En el modo paralelo, ajusta el número de trabajadores en la barra lateral. La interfaz muestra la foto anotada, el conteo y el tiempo de detección. Usa el benchmark para obtener mediciones repetidas. [Aplicación](codigo/app.py)
 
+Para comparar un lote, elige **Varias fotos (CPU)**, carga las imágenes y fija una
+cuadrícula y un umbral comunes. **Comparar configuraciones** procesa el mismo lote en
+modo secuencial y con 2, 4 y 8 hilos. La interfaz muestra el tiempo total, las fotos
+por minuto, el máximo de trabajadores que el lote puede ocupar y el conteo por foto
+en cada configuración. La interfaz mide una ejecución por configuración. Para medir
+varias repeticiones con calentamiento, usa el [benchmark por foto](codigo/benchmark_fotos.py).
+
 ## Alcance de los resultados
 
 El experimento mide rendimiento en CPU y equivalencia entre modos para dos fotos y una cuadrícula fija. La precisión del detector requiere anotaciones de referencia. Una planta cortada por el borde de un mosaico puede contarse dos veces u omitirse. La aceleración observada depende del equipo, del número de mosaicos y del costo de coordinar los hilos.

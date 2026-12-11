@@ -1,13 +1,13 @@
-"""Aplicación: detecta y cuenta las plantas de plátano y banano de una foto aérea.
+"""Aplicación para detectar plantas de plátano y banano en fotos aéreas.
 
-Qué hace: abre una foto (JPG o PNG), la pasa por DETR, dibuja un rectángulo por planta con su
-confianza, cuenta las plantas y muestra el tiempo de procesamiento.
+Detecta plantas en una foto o compara el procesamiento de varias fotos en CPU.
 Cómo se corre (desde la carpeta del proyecto):  streamlit run codigo/app.py
 Qué escribe: nada.
 """
 import io
 import sys
 from pathlib import Path
+from time import perf_counter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -16,12 +16,62 @@ import streamlit as st
 import torch
 from PIL import Image, ImageOps
 
-from reconocer import cargar_modelo, detectar, dibujar, sugerir_mosaicos
+from reconocer import cargar_modelo, detectar, detectar_fotos, dibujar, sugerir_mosaicos
 
 
 @st.cache_resource
 def modelo_en_memoria(dispositivo):
     return cargar_modelo(dispositivo=dispositivo)
+
+
+def comparar_fotos(modelo, info):
+    archivos = st.file_uploader("Abrir imágenes aéreas", type=["jpg", "jpeg", "png"],
+                                accept_multiple_files=True)
+    if not archivos:
+        st.info("Carga varias fotos para comparar el tiempo total de procesarlas en CPU.")
+        return
+
+    imagenes = []
+    for archivo in archivos:
+        try:
+            with Image.open(archivo) as imagen:
+                imagenes.append(ImageOps.exif_transpose(imagen).convert("RGB"))
+        except (OSError, ValueError, Image.DecompressionBombError):
+            st.error(f"No se pudo abrir {archivo.name}. Retira ese archivo para comparar el lote.")
+            return
+
+    with st.sidebar:
+        umbral = st.slider("Umbral de confianza", 0.10, 0.99, info["umbral"], 0.01)
+        max_mosaicos = min(6, min(min(imagen.size) for imagen in imagenes))
+        mosaicos = 1
+        if max_mosaicos > 1:
+            mosaicos = st.slider("Mosaicos por lado (N × N)", 1, max_mosaicos, min(4, max_mosaicos))
+
+    cantidad = len(imagenes)
+    st.caption(f"{cantidad} foto(s) · Cuadrícula {mosaicos} × {mosaicos} · Umbral {umbral:.2f}")
+    if not st.button("Comparar configuraciones", type="primary"):
+        return
+
+    tiempos = []
+    conteos = {"Imagen": [archivo.name for archivo in archivos]}
+    for hilos, nombre in ((1, "Secuencial"), (2, "2 hilos"), (4, "4 hilos"), (8, "8 hilos")):
+        with st.spinner(f"Procesando el lote en modo {nombre.lower()}…"):
+            inicio = perf_counter()
+            resultados = detectar_fotos(imagenes, modelo, info, umbral, mosaicos, trabajadores=hilos)
+            segundos = perf_counter() - inicio
+        tiempos.append({"Configuración": nombre, "Máximo activo": min(hilos, cantidad),
+                        "Tiempo total (s)": segundos, "Fotos por minuto": 60 * cantidad / segundos})
+        conteos[nombre] = [len(detecciones) for detecciones, _, _ in resultados]
+
+    st.subheader("Tiempo y rendimiento del lote")
+    st.dataframe(tiempos, hide_index=True, column_config={
+        "Tiempo total (s)": st.column_config.NumberColumn(format="%.2f"),
+        "Fotos por minuto": st.column_config.NumberColumn(format="%.2f"),
+    })
+    st.caption("Una medición por configuración. El tiempo incluye la inferencia y el pool, "
+               "con las fotos ya decodificadas.")
+    st.subheader("Plantas detectadas por imagen")
+    st.dataframe(conteos, hide_index=True)
 
 
 def main():
@@ -34,6 +84,7 @@ def main():
             "Lotes de hasta 4 (CPU)": ("lotes", "cpu"),
             "Secuencial (CPU)": ("secuencial", "cpu"),
             "Pool de hilos (CPU)": ("hilos", "cpu"),
+            "Varias fotos (CPU)": ("fotos", "cpu"),
         }
         modo, dispositivo = modos[st.selectbox("Modo de inferencia", list(modos))]
         trabajadores = st.slider("Hilos trabajadores", 1, 8, 4) if modo == "hilos" else 4
@@ -44,6 +95,10 @@ def main():
     st.caption("Modelo: DETR (ResNet-50), una sola clase («planta»; no distingue plátano de banano)."
                + (f" En prueba: AP@0.5 = {m['AP50']:.2f}, error medio de conteo = {m['MAE_conteo']:.1f} plantas por imagen."
                   if m else "") + f" Ejecución en {info['dispositivo']}.")
+
+    if modo == "fotos":
+        comparar_fotos(modelo, info)
+        return
 
     archivo = st.file_uploader("Abrir una imagen aérea (vista cenital)", type=["jpg", "jpeg", "png"])
     if archivo is None:
