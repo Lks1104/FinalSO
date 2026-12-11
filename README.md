@@ -1,18 +1,30 @@
-# Inferencia paralela por mosaicos en CPU
+# Inferencia paralela por mosaicos y por foto en CPU
 
-Trabajo final de Sistemas Operativos. El objetivo es reducir la latencia de detección de plantas en fotografías aéreas y medir cómo cambia al aumentar el número de hilos. La aplicación usa un modelo DETR entrenado para una sola clase, `planta`, y Streamlit permite comparar los modos de inferencia sobre la misma imagen.
+Trabajo final de Sistemas Operativos. La aplicación usa DETR para detectar plantas en
+fotografías aéreas. Se compara el uso de hilos en CPU para reducir la latencia de una
+foto y el tiempo total de procesamiento de un lote.
+
+## Integrantes
+
+- Felipe Uribe Holguin — CC 1026132431
+- Lukas Piedrahita Serna — CC 1040872196
 
 ## Diseño y línea base
 
-| Modo | Ejecución |
-|---|---|
-| Secuencial | Procesa un mosaico por llamada al modelo. Es la línea base de la aceleración. |
-| Lotes originales | Agrupa hasta cuatro mosaicos por llamada y procesa los lotes uno tras otro. |
-| Pool de hilos | Encola un mosaico por tarea y lo asigna a uno de los trabajadores disponibles. |
+| Estrategia | Unidad de trabajo | Línea base | Métrica principal |
+|---|---|---|---|
+| Por mosaicos | Un mosaico de la misma foto por tarea. | Una llamada al modelo por mosaico en secuencia. También se mide el modo original, con hasta cuatro mosaicos por llamada. | Latencia de una foto. |
+| Por foto completa | Una foto por tarea. Cada trabajador procesa sus mosaicos en secuencia. | Las mismas fotos se procesan una tras otra. | Tiempo total del lote y fotos por minuto. |
 
-El hilo principal divide la foto en una cuadrícula de N × N y genera los recortes. En el modo paralelo, los trabajadores comparten el modelo en memoria, lo usan en modo evaluación y devuelven sus propias detecciones. El hilo principal reúne los resultados en orden de cuadrícula y los ordena por coordenadas. La creación del pool, la espera de los resultados y el cierre forman parte del costo de procesar cada foto.
+Ambas estrategias comparten una instancia del modelo en CPU. En el primer caso, el
+coordinador reúne las detecciones en orden de cuadrícula. En el segundo, reúne una
+salida por imagen en el orden de carga. El máximo de trabajadores efectivos es el
+mínimo entre los hilos configurados y la cantidad de tareas disponibles.
 
-El experimento mantiene un hilo interno de PyTorch por operación y uno entre operaciones para controlar el paralelismo interno y reducir la sobresuscripción. La cantidad de trabajadores se varía con la carga fija. [Implementación de la inferencia](codigo/reconocer.py#L76) · [DETR](https://arxiv.org/abs/2005.12872)
+Los experimentos mantienen un hilo interno de PyTorch por operación y uno entre
+operaciones para reducir la sobresuscripción. Se varía el número de trabajadores con las
+mismas fotos, cuadrícula y umbral. [Inferencia por mosaicos](codigo/reconocer.py#L76) ·
+[Inferencia por foto completa](codigo/reconocer.py#L121) · [DETR](https://arxiv.org/abs/2005.12872)
 
 ## Instalación
 
@@ -31,9 +43,13 @@ python -m pip install -r requirements.txt
 
 El benchmark usa `modelos/detr_plantas_front.pt` por defecto. Si tienes el checkpoint original `modelos/detr_plantas_mejor.pt`, puedes generar el archivo con `python exportar_modelo.py`. El script de benchmark avisa si el archivo es un puntero de Git LFS. [Dependencias](requirements.txt) · [Exportador del modelo](exportar_modelo.py)
 
-## Ejecutar el benchmark
+## Ejecutar los benchmarks
 
-### Prueba rápida
+Usa `benchmark_mosaicos.py` para medir la latencia por imagen y `benchmark_fotos.py`
+para medir el tiempo total de un lote. Cada script compara sus configuraciones con la
+versión secuencial correspondiente y verifica las detecciones.
+
+### Prueba rápida por mosaicos
 
 Usa un recorte incluido en el repositorio. La cuadrícula de 2 × 2 genera cuatro tareas y permite verificar el recorrido completo y la exportación a CSV.
 
@@ -42,7 +58,7 @@ python codigo/benchmark_mosaicos.py images/test/L_tile_0001_0005_jpg_0_0.jpg \
   --mosaicos 2 --trabajadores 2 4 --repeticiones 1 --csv benchmark_prueba.csv
 ```
 
-### Reproducir el experimento de fotos aéreas
+### Benchmark por mosaicos con fotos aéreas
 
 Descarga las fotos desde sus páginas originales y guárdalas en la raíz del proyecto con los nombres indicados.
 
@@ -98,7 +114,7 @@ python -m pip install matplotlib
 python codigo/graficar_benchmark.py
 ```
 
-El script lee el CSV del informe y guarda `latencia_por_modo.png` y
+El script lee el CSV del benchmark por mosaicos y guarda `latencia_por_modo.png` y
 `aceleracion_por_hilos.png` en `resultados/`. La primera gráfica muestra la mediana
 y el rango mínimo–máximo. La segunda compara la aceleración observada con el escalado
 ideal. Para graficar otro CSV y elegir el directorio de salida, usa:
@@ -116,9 +132,17 @@ con un sufijo como `_3x3`. [Generador de gráficas](codigo/graficar_benchmark.py
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python -m streamlit run codigo/app.py
 ```
 
-Abre la URL que indique Streamlit y carga una foto. Usa la misma cuadrícula y umbral al cambiar entre **Lotes de hasta 4 (CPU)**, **Secuencial (CPU)** y **Pool de hilos (CPU)**. En el modo paralelo, ajusta el número de trabajadores en la barra lateral. La interfaz muestra la foto anotada, el conteo y el tiempo de detección. Usa el benchmark para obtener mediciones repetidas. [Aplicación](codigo/app.py)
+### Una foto, paralelismo por mosaicos
 
-Para comparar un lote, elige **Varias fotos (CPU)**, carga las imágenes y fija una
+Abre la URL que indique Streamlit, selecciona **Secuencial (CPU)** y carga una foto.
+Fija la cuadrícula en un valor mayor a 1 × 1 para repartir varios mosaicos. Cambia a
+**Pool de hilos (CPU)** y ajusta **Hilos trabajadores** con la misma cuadrícula y el mismo
+umbral. Puedes usar **Lotes de hasta 4 (CPU)** como referencia adicional. La interfaz
+muestra la foto anotada, el conteo y el tiempo de detección. [Aplicación](codigo/app.py)
+
+### Varias fotos, paralelismo por foto completa
+
+En **Modo de inferencia**, elige **Varias fotos (CPU)**, carga las imágenes y fija una
 cuadrícula y un umbral comunes. **Comparar configuraciones** procesa el mismo lote en
 modo secuencial y con 2, 4 y 8 hilos. La interfaz muestra el tiempo total, las fotos
 por minuto, el máximo de trabajadores que el lote puede ocupar y el conteo por foto
